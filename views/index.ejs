@@ -1,7 +1,45 @@
 <!doctype html>
-<html>
-<head><title><%= title %></title></head>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stuttgart | StadtApp</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; font-family: system-ui, sans-serif; color: #17212b; background: #f5f6f7; }
+    header { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 12px 20px; padding-top: max(12px, env(safe-area-inset-top)); background: white; border-bottom: 1px solid #e4e7eb; }
+    .logo { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #ffdf45; font-size: 21px; }
+    h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.4px; }
+    main { flex: 1; min-height: 0; position: relative; }
+    #map { width: 100%; height: 100%; background: #e8ece8; }
+    .leaflet-touch .leaflet-bar a { width: 44px; height: 44px; line-height: 44px; }
+    .leaflet-control-attribution { max-width: 100%; }
+    #map-error { position: absolute; z-index: 1000; top: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85%; padding: 12px; background: white; border-radius: 8px; box-shadow: 0 2px 12px #0002; }
+    @media (max-width: 600px) { header { padding-left: 14px; padding-right: 14px; } }
+  </style>
+</head>
 <body>
-  <h1><%= message %></h1>
+  <header>
+    <span class="logo" aria-hidden="true">🏙️</span>
+    <h1>Stuttgart</h1>
+  </header>
+  <main>
+    <div id="map" aria-label="Interaktive Stadtkarte von Stuttgart"></div>
+    <p id="map-error" role="status" hidden>Die Karte konnte nicht geladen werden. Bitte prüfe deine Internetverbindung und lade die Seite neu.</p>
+    <noscript>Bitte aktiviere JavaScript, um die Karte zu nutzen.</noscript>
+  </main>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script>
+    if (typeof L === 'undefined') {
+      document.getElementById('map-error').hidden = false;
+    } else {
+      const map = L.map('map').setView([48.7758, 9.1829], 13);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      }).addTo(map);
+    }
+  </script>
 </body>
 </html>
