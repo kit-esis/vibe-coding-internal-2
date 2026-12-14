@@ -17,18 +17,48 @@
     .leaflet-control-attribution { max-width: 100%; }
     #map-error { position: absolute; z-index: 1000; top: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85%; padding: 12px; background: white; border-radius: 8px; box-shadow: 0 2px 12px #0002; }
     @media (max-width: 600px) { header { padding-left: 14px; padding-right: 14px; } }
+  
+    button { font: inherit; cursor: pointer; border: 1px solid #d5dbe0; border-radius: 8px; padding: 10px 14px; background: white; color: inherit; }
+    button.primary { background: #ffdf45; border-color: #e8c936; font-weight: 650; }
+    button:disabled { opacity: .55; cursor: wait; }
+    #new-poi { margin-left: auto; }
+    #notice { position: absolute; z-index: 1000; top: 12px; left: 50%; transform: translateX(-50%); background: white; padding: 10px 14px; border-radius: 8px; max-width: 80%; box-shadow: 0 2px 12px #0002; }
+    dialog { border: 0; border-radius: 14px; padding: 20px; width: min(440px, calc(100% - 24px)); max-height: 90dvh; overflow: auto; color: inherit; }
+    dialog::backdrop { background: #17212b66; }
+    form { display: grid; gap: 12px; }
+    label { display: grid; gap: 5px; font-size: 14px; font-weight: 600; }
+    input, textarea { font: inherit; width: 100%; padding: 10px; border: 1px solid #aeb8c2; border-radius: 7px; }
+    textarea { min-height: 90px; resize: vertical; }
+    .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    .poi-popup p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+    .poi-popup strong { overflow-wrap: anywhere; }
+    .danger { color: #a51d24; }
+    #form-status { font-size: 13px; margin: 0; }
   </style>
 </head>
 <body>
   <header>
     <span class="logo" aria-hidden="true">🏙️</span>
     <h1>Stuttgart</h1>
+  <button id="new-poi" class="primary" disabled>Neuer POI</button>
   </header>
   <main>
+    <div id="notice" role="status" hidden></div>
     <div id="map" aria-label="Interaktive Stadtkarte von Stuttgart"></div>
     <p id="map-error" role="status" hidden>Die Karte konnte nicht geladen werden. Bitte prüfe deine Internetverbindung und lade die Seite neu.</p>
     <noscript>Bitte aktiviere JavaScript, um die Karte zu nutzen.</noscript>
   </main>
+  <dialog id="poi-dialog" aria-labelledby="dialog-title">
+    <form id="poi-form">
+      <h2 id="dialog-title" style="margin:0">Neuer POI</h2>
+      <label>Titel<input name="title" required maxlength="150"></label>
+      <label>Beschreibung<textarea name="description" maxlength="2000"></textarea></label>
+      <label>Adresse<input name="address" required maxlength="500"></label>
+      <label>Autor:in<input name="author" required maxlength="150"></label>
+      <p id="form-status" role="status"></p>
+      <div class="actions"><button type="button" id="cancel">Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
+    </form>
+  </dialog>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script>
     if (typeof L === 'undefined') {
@@ -39,6 +69,99 @@
         maxZoom: 19,
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       }).addTo(map);
+      const markers = L.layerGroup().addTo(map);
+      const button = document.getElementById('new-poi');
+      const notice = document.getElementById('notice');
+      const dialog = document.getElementById('poi-dialog');
+      const form = document.getElementById('poi-form');
+      const status = document.getElementById('form-status');
+      const submit = form.querySelector('[type=submit]');
+      let selecting = false, current = null, generation = 0, saving = false;
+      function message(text) { notice.textContent = text; notice.hidden = !text; }
+      async function api(url, method = 'GET', body) {
+        const response = await fetch(url, { method, ...(body ? { headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {}) });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.error || 'Anfrage fehlgeschlagen.');
+        }
+        return response.status === 204 ? null : response.json();
+      }
+      function setSelecting(value) {
+        selecting = value;
+        button.textContent = value ? 'Abbrechen' : 'Neuer POI';
+        map.getContainer().style.cursor = value ? 'crosshair' : '';
+        message(value ? 'Wähle einen Ort auf der Karte.' : '');
+      }
+      button.disabled = false;
+      button.onclick = () => { map.closePopup(); setSelecting(!selecting); };
+      function openForm(poi) {
+        current = poi;
+        const token = ++generation;
+        form.reset();
+        document.getElementById('dialog-title').textContent = poi.id ? 'POI bearbeiten' : 'Neuer POI';
+        for (const key of ['title','description','address','author']) form.elements[key].value = poi[key] || '';
+        status.textContent = '';
+        dialog.showModal();
+        if (!poi.id) {
+          status.textContent = 'Adresse wird gesucht …';
+          api('/api/address?lat=' + poi.lat + '&lng=' + poi.lng).then(result => {
+            if (token !== generation || !dialog.open) return;
+            if (!form.elements.address.value) form.elements.address.value = result.address;
+            status.textContent = result.address ? 'Adresse von OpenStreetMap – bei Bedarf ändern.' : 'Bitte Adresse manuell eingeben.';
+          }).catch(() => {
+            if (token === generation && dialog.open) status.textContent = 'Adresse nicht verfügbar. Bitte manuell eingeben.';
+          });
+        }
+      }
+      map.on('click', event => {
+        if (!selecting) return;
+        setSelecting(false);
+        openForm({ lat: event.latlng.lat, lng: event.latlng.lng });
+      });
+      document.getElementById('cancel').onclick = () => { if (!saving) dialog.close(); };
+      dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+      dialog.addEventListener('close', () => { generation++; });
+      function addMarker(poi) {
+        const popup = document.createElement('div');
+        popup.className = 'poi-popup';
+        const title = document.createElement('strong');
+        title.textContent = poi.title;
+        popup.append(title);
+        for (const value of [poi.description, poi.address, 'Autor:in: ' + poi.author]) {
+          const p = document.createElement('p'); p.textContent = value; popup.append(p);
+        }
+        const actions = document.createElement('div'); actions.className = 'actions';
+        const edit = document.createElement('button'); edit.textContent = 'Bearbeiten';
+        edit.onclick = () => { setSelecting(false); map.closePopup(); openForm(poi); };
+        const remove = document.createElement('button'); remove.textContent = 'Löschen'; remove.className = 'danger';
+        remove.onclick = async () => {
+          if (!confirm('Diesen POI wirklich löschen?')) return;
+          remove.disabled = true;
+          try { await api('/api/pois/' + encodeURIComponent(poi.id), 'DELETE'); markers.removeLayer(marker); }
+          catch (error) { message(error.message); remove.disabled = false; }
+        };
+        actions.append(edit, remove); popup.append(actions);
+        const marker = L.marker([poi.lat, poi.lng]).addTo(markers).bindPopup(popup);
+      }
+      async function load() {
+        const pois = await api('/api/pois');
+        markers.clearLayers();
+        pois.forEach(addMarker);
+      }
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (saving) return;
+        saving = true; submit.disabled = true;
+        const body = { lat: current.lat, lng: current.lng };
+        for (const key of ['title','description','address','author']) body[key] = form.elements[key].value.trim();
+        try {
+          await api('/api/pois' + (current.id ? '/' + encodeURIComponent(current.id) : ''), current.id ? 'PUT' : 'POST', body);
+          dialog.close();
+          try { await load(); } catch { message('Gespeichert. Bitte Seite neu laden, um die Marker zu aktualisieren.'); }
+        } catch (error) { status.textContent = error.message; }
+        finally { saving = false; submit.disabled = false; }
+      };
+      load().catch(error => message(error.message));
     }
   </script>
 </body>
