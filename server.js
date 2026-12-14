@@ -175,6 +175,25 @@ app.get("/api/search", async (req, res) => {
     res.status(502).json({ error: "Adresssuche derzeit nicht verfügbar." });
   } finally { lookupBusy = false; }
 });
+const routeProfiles = new Map([["foot","routed-foot"],["bike","routed-bike"],["car","routed-car"]]);
+app.post("/api/route", async (req, res) => {
+  const { mode, start, end } = req.body || {};
+  res.set("Cache-Control", "no-store");
+  if (!routeProfiles.has(mode) || !start || !end || !coordinates(start.lat,start.lng) || !coordinates(end.lat,end.lng))
+    return res.status(400).json({ error: "Ungültige Routendaten." });
+  try {
+    const url = new URL("https://routing.openstreetmap.de/" + routeProfiles.get(mode) + "/route/v1/driving/" + start.lng + "," + start.lat + ";" + end.lng + "," + end.lat);
+    url.search = new URLSearchParams({ overview: "full", geometries: "geojson", steps: "false" });
+    const response = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { "User-Agent": "Stuttgart-StadtApp/1.0 (https://github.com/kit-esis/vibe-coding-internal-2)" } });
+    const data = await response.json();
+    if (data.code === "NoRoute" || data.code === "NoSegment") return res.status(404).json({ error: "Für diese Fortbewegungsart wurde keine Route gefunden." });
+    const route = data.routes?.[0];
+    if (!response.ok || data.code !== "Ok" || !route || !Number.isFinite(route.distance) || !Number.isFinite(route.duration) || route.geometry?.type !== "LineString" || !Array.isArray(route.geometry.coordinates) || route.geometry.coordinates.length < 2) throw new Error("Routing unavailable");
+    res.json({ distance: route.distance, duration: route.duration, geometry: route.geometry });
+  } catch {
+    res.status(502).json({ error: "Der Routingdienst ist momentan nicht erreichbar. Bitte versuche es erneut." });
+  }
+});
 app.use((err, req, res, next) => {
   console.error(err);
   res.status(err.status || 500).json({ error: "Anfrage konnte nicht verarbeitet werden." });
