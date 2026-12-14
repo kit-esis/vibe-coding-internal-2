@@ -34,6 +34,16 @@
     .poi-popup strong { overflow-wrap: anywhere; }
     .danger { color: #a51d24; }
     #form-status { font-size: 13px; margin: 0; }
+  
+    select { font: inherit; width: 100%; padding: 10px; border: 1px solid #aeb8c2; border-radius: 7px; background: white; }
+    .category-pin { background: transparent; border: none; }
+    .pin-body { width: 34px; height: 34px; border: 2px solid white; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 2px 5px #0005; display: grid; place-items: center; }
+    .pin-body span { transform: rotate(45deg); font-size: 17px; }
+    .filter-option { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+    .filter-option input { width: 20px; height: 20px; margin: 0; }
+    .category-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+    #filter-list { margin: 12px 0; }
+    @media (max-width: 420px) { header { gap: 7px; padding-left: 8px; padding-right: 8px; } header button { padding: 10px 8px; font-size: 14px; } header h1 { font-size: 17px; } .logo { width: 30px; height: 30px; flex: none; } }
   </style>
 </head>
 <body>
@@ -41,6 +51,7 @@
     <span class="logo" aria-hidden="true">🏙️</span>
     <h1>Stuttgart</h1>
   <button id="new-poi" class="primary" disabled>Neuer POI</button>
+    <button id="filter-button" disabled>Filter</button>
   </header>
   <main>
     <div id="notice" role="status" hidden></div>
@@ -52,12 +63,18 @@
     <form id="poi-form">
       <h2 id="dialog-title" style="margin:0">Neuer POI</h2>
       <label>Titel<input name="title" required maxlength="150"></label>
+      <label>Kategorie<select name="categoryId" required></select></label>
       <label>Beschreibung<textarea name="description" maxlength="2000"></textarea></label>
       <label>Adresse<input name="address" required maxlength="500"></label>
       <label>Autor:in<input name="author" required maxlength="150"></label>
       <p id="form-status" role="status"></p>
       <div class="actions"><button type="button" id="cancel">Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
     </form>
+  </dialog>
+  <dialog id="filter-dialog" aria-labelledby="filter-title">
+    <h2 id="filter-title" style="margin:0">Kategorien filtern</h2>
+    <div id="filter-list"></div>
+    <div class="actions"><button id="filter-all">Alle</button><button id="filter-none">Keine</button><button id="filter-close" class="primary">Fertig</button></div>
   </dialog>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script>
@@ -77,6 +94,31 @@
       const status = document.getElementById('form-status');
       const submit = form.querySelector('[type=submit]');
       let selecting = false, current = null, generation = 0, saving = false;
+      let categories = [], allPois = [];
+      const active = new Set();
+      const filterButton = document.getElementById('filter-button');
+      const filterDialog = document.getElementById('filter-dialog');
+      const filterList = document.getElementById('filter-list');
+      function categoryFor(poi) { return categories.find(c => c.id === poi.categoryId) || categories.find(c => c.id === 'other'); }
+      function renderMarkers() {
+        markers.clearLayers();
+        allPois.filter(p => active.has(categoryFor(p).id)).forEach(addMarker);
+        filterButton.textContent = active.size === categories.length ? 'Filter' : 'Filter (' + active.size + ')';
+      }
+      function renderFilters() {
+        filterList.replaceChildren();
+        for (const cat of categories) {
+          const label = document.createElement('label'); label.className = 'filter-option';
+          const input = document.createElement('input'); input.type = 'checkbox'; input.checked = active.has(cat.id);
+          input.onchange = () => { if (input.checked) active.add(cat.id); else active.delete(cat.id); renderMarkers(); };
+          const dot = document.createElement('span'); dot.className = 'category-dot'; dot.style.backgroundColor = cat.color;
+          label.append(input, dot, document.createTextNode(cat.icon + ' ' + cat.name)); filterList.append(label);
+        }
+      }
+      filterButton.onclick = () => { setSelecting(false); renderFilters(); filterDialog.showModal(); };
+      document.getElementById('filter-close').onclick = () => filterDialog.close();
+      document.getElementById('filter-all').onclick = () => { categories.forEach(c => active.add(c.id)); renderFilters(); renderMarkers(); };
+      document.getElementById('filter-none').onclick = () => { active.clear(); renderFilters(); renderMarkers(); };
       function message(text) { notice.textContent = text; notice.hidden = !text; }
       async function api(url, method = 'GET', body) {
         const response = await fetch(url, { method, ...(body ? { headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {}) });
@@ -92,7 +134,7 @@
         map.getContainer().style.cursor = value ? 'crosshair' : '';
         message(value ? 'Wähle einen Ort auf der Karte.' : '');
       }
-      button.disabled = false;
+
       button.onclick = () => { map.closePopup(); setSelecting(!selecting); };
       function openForm(poi) {
         current = poi;
@@ -100,6 +142,7 @@
         form.reset();
         document.getElementById('dialog-title').textContent = poi.id ? 'POI bearbeiten' : 'Neuer POI';
         for (const key of ['title','description','address','author']) form.elements[key].value = poi[key] || '';
+        form.elements.categoryId.value = poi.categoryId || 'other';
         status.textContent = '';
         dialog.showModal();
         if (!poi.id) {
@@ -127,6 +170,8 @@
         const title = document.createElement('strong');
         title.textContent = poi.title;
         popup.append(title);
+        const cat = categoryFor(poi);
+        const categoryLabel = document.createElement('p'); categoryLabel.textContent = cat.icon + ' ' + cat.name; popup.append(categoryLabel);
         for (const value of [poi.description, poi.address, 'Autor:in: ' + poi.author]) {
           const p = document.createElement('p'); p.textContent = value; popup.append(p);
         }
@@ -137,31 +182,44 @@
         remove.onclick = async () => {
           if (!confirm('Diesen POI wirklich löschen?')) return;
           remove.disabled = true;
-          try { await api('/api/pois/' + encodeURIComponent(poi.id), 'DELETE'); markers.removeLayer(marker); }
+          try { await api('/api/pois/' + encodeURIComponent(poi.id), 'DELETE'); allPois = allPois.filter(p => p.id !== poi.id); renderMarkers(); }
           catch (error) { message(error.message); remove.disabled = false; }
         };
         actions.append(edit, remove); popup.append(actions);
-        const marker = L.marker([poi.lat, poi.lng]).addTo(markers).bindPopup(popup);
+        const pin = document.createElement('div'); pin.className = 'pin-body'; pin.style.backgroundColor = cat.color;
+        const symbol = document.createElement('span'); symbol.textContent = cat.icon; pin.append(symbol);
+        const icon = L.divIcon({ className: 'category-pin', html: pin, iconSize: [34, 34], iconAnchor: [17, 38], popupAnchor: [0, -34] });
+        L.marker([poi.lat, poi.lng], { icon, title: poi.title, alt: poi.title }).addTo(markers).bindPopup(popup);
       }
       async function load() {
-        const pois = await api('/api/pois');
-        markers.clearLayers();
-        pois.forEach(addMarker);
+        allPois = await api('/api/pois');
+        renderMarkers();
       }
       form.onsubmit = async event => {
         event.preventDefault();
         if (saving) return;
         saving = true; submit.disabled = true;
-        const body = { lat: current.lat, lng: current.lng };
+        const body = { lat: current.lat, lng: current.lng, categoryId: form.elements.categoryId.value };
         for (const key of ['title','description','address','author']) body[key] = form.elements[key].value.trim();
         try {
           await api('/api/pois' + (current.id ? '/' + encodeURIComponent(current.id) : ''), current.id ? 'PUT' : 'POST', body);
           dialog.close();
+          active.add(body.categoryId);
           try { await load(); } catch { message('Gespeichert. Bitte Seite neu laden, um die Marker zu aktualisieren.'); }
         } catch (error) { status.textContent = error.message; }
         finally { saving = false; submit.disabled = false; }
       };
-      load().catch(error => message(error.message));
+      async function initialize() {
+        categories = await api('/api/categories');
+        for (const cat of categories) {
+          active.add(cat.id);
+          const option = document.createElement('option'); option.value = cat.id; option.textContent = cat.icon + ' ' + cat.name;
+          form.elements.categoryId.append(option);
+        }
+        await load();
+        button.disabled = false; filterButton.disabled = false;
+      }
+      initialize().catch(error => message(error.message));
     }
   </script>
 </body>

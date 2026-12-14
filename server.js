@@ -14,15 +14,82 @@ function save(data) {
   fs.writeFileSync(temp, JSON.stringify(data, null, 2));
   fs.renameSync(temp, file);
 }
-if (!fs.existsSync(file)) save({ pois: [] });
+const defaults = [
+  {
+    "id": "sight",
+    "name": "Sehenswürdigkeit",
+    "color": "#2563eb",
+    "icon": "🏛️"
+  },
+  {
+    "id": "park",
+    "name": "Park & Natur",
+    "color": "#16a34a",
+    "icon": "🌳"
+  },
+  {
+    "id": "restaurant",
+    "name": "Restaurant",
+    "color": "#ea580c",
+    "icon": "🍴"
+  },
+  {
+    "id": "cafe",
+    "name": "Café",
+    "color": "#92400e",
+    "icon": "☕"
+  },
+  {
+    "id": "culture",
+    "name": "Kultur",
+    "color": "#9333ea",
+    "icon": "🎭"
+  },
+  {
+    "id": "education",
+    "name": "Bildung",
+    "color": "#0891b2",
+    "icon": "🎓"
+  },
+  {
+    "id": "shopping",
+    "name": "Shopping",
+    "color": "#db2777",
+    "icon": "🛍️"
+  },
+  {
+    "id": "sport",
+    "name": "Sport & Freizeit",
+    "color": "#ca8a04",
+    "icon": "⚽"
+  },
+  {
+    "id": "other",
+    "name": "Sonstiges",
+    "color": "#64748b",
+    "icon": "📍"
+  }
+];
+if (!fs.existsSync(file)) save({ pois: [], categories: defaults });
 function read() { return JSON.parse(fs.readFileSync(file, "utf8")); }
+// Migrate existing data without discarding other application fields.
+const initial = read();
+let migrated = false;
+if (!Array.isArray(initial.categories)) { initial.categories = defaults; migrated = true; }
+const categories = initial.categories;
+const categoryIds = new Set(categories.map(c => c.id));
+for (const poi of initial.pois) {
+  if (!categoryIds.has(poi.categoryId)) { poi.categoryId = "other"; migrated = true; }
+}
+if (migrated) save(initial);
 function coordinates(lat, lng) {
   return typeof lat === "number" && typeof lng === "number" &&
     Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
 }
 function validate(body) {
   if (!body || !coordinates(body.lat, body.lng)) return null;
-  const result = { lat: body.lat, lng: body.lng };
+  if (!categoryIds.has(body.categoryId)) return null;
+  const result = { lat: body.lat, lng: body.lng, categoryId: body.categoryId };
   for (const [key, max] of Object.entries({ title: 150, description: 2000, address: 500, author: 150 })) {
     if (typeof body[key] !== "string" || body[key].length > max) return null;
     result[key] = body[key].trim();
@@ -31,6 +98,7 @@ function validate(body) {
   return result;
 }
 app.get("/", (req, res) => res.render("index", { title: "Stuttgart | StadtApp" }));
+app.get("/api/categories", (req, res) => res.json(categories));
 app.get("/api/pois", (req, res) => res.json(read().pois));
 app.post("/api/pois", (req, res) => {
   const value = validate(req.body);
