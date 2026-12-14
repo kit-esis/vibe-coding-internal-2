@@ -153,6 +153,28 @@ app.get("/api/address", async (req, res) => {
     res.status(502).json({ error: "Adresse konnte nicht ermittelt werden." });
   } finally { lookupBusy = false; }
 });
+const searchCache = new Map();
+app.get("/api/search", async (req, res) => {
+  const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  if (q.length < 2 || q.length > 200) return res.status(400).json({ error: "Bitte 2 bis 200 Zeichen eingeben." });
+  const key = q.toLocaleLowerCase("de");
+  if (searchCache.has(key)) return res.json(searchCache.get(key));
+  if (lookupBusy || Date.now() - lastLookup < 1100) return res.status(429).json({ error: "Bitte kurz warten und erneut suchen." });
+  lookupBusy = true;
+  lastLookup = Date.now();
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.search = new URLSearchParams({ q, format: "jsonv2", countrycodes: "de", viewbox: "9.03,48.87,9.33,48.68", bounded: "1", limit: "8", "accept-language": "de" });
+    const response = await fetch(url, { headers: { "User-Agent": "Stuttgart-StadtApp/1.0 (https://github.com/kit-esis/vibe-coding-internal-2)", Accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error("Geocoding unavailable");
+    const results = (await response.json()).map(p => ({ title: p.name || p.display_name, address: p.display_name, lat: Number(p.lat), lng: Number(p.lon) })).filter(p => coordinates(p.lat, p.lng));
+    if (searchCache.size >= 1000) searchCache.delete(searchCache.keys().next().value);
+    searchCache.set(key, results);
+    res.json(results);
+  } catch {
+    res.status(502).json({ error: "Adresssuche derzeit nicht verfügbar." });
+  } finally { lookupBusy = false; }
+});
 app.use((err, req, res, next) => {
   console.error(err);
   res.status(err.status || 500).json({ error: "Anfrage konnte nicht verarbeitet werden." });

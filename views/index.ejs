@@ -44,17 +44,48 @@
     .category-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
     #filter-list { margin: 12px 0; }
     @media (max-width: 420px) { header { gap: 7px; padding-left: 8px; padding-right: 8px; } header button { padding: 10px 8px; font-size: 14px; } header h1 { font-size: 17px; } .logo { width: 30px; height: 30px; flex: none; } }
+  
+    header { flex-wrap: wrap; }
+    #search-form { display: flex; flex: 1 1 240px; gap: 6px; min-width: 0; }
+    #search-form input { min-width: 0; }
+    #new-poi { margin-left: 0; }
+    main { display: flex; }
+    #map { flex: 1; min-width: 0; }
+    #places-panel { width: min(340px, 42%); flex: none; background: white; overflow-y: auto; padding: 14px; border-right: 1px solid #e4e7eb; }
+    #places-panel[hidden] { display: none; }
+    .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .panel-heading h2 { font-size: 18px; margin: 0; }
+    .place-entry { display: block; width: 100%; text-align: left; margin: 8px 0; overflow-wrap: anywhere; }
+    .place-entry small { display: block; color: #536171; margin-top: 5px; }
+    .place-entry:hover { background: #f5f6f7; }
+    #places-content h3 { font-size: 15px; margin: 18px 0 8px; }
+    @media (max-width: 650px) {
+      #search-form { order: 2; flex-basis: 100%; }
+      #places-panel { position: absolute; z-index: 1001; bottom: 0; left: 0; width: 100%; max-height: 55%; border-radius: 14px 14px 0 0; box-shadow: 0 -3px 16px #0002; }
+      header { gap: 6px; }
+      header button { padding: 8px; }
+      #new-poi { margin-left: auto; }
+    }
   </style>
 </head>
 <body>
   <header>
     <span class="logo" aria-hidden="true">🏙️</span>
     <h1>Stuttgart</h1>
-  <button id="new-poi" class="primary" disabled>Neuer POI</button>
+  <form id="search-form" role="search">
+      <input id="place-query" type="search" aria-label="Orte und Adressen suchen" placeholder="Orte und Adressen suchen …" minlength="2" maxlength="200" required disabled>
+      <button id="search-submit" disabled>Suchen</button>
+    </form>
+    <button id="list-button" aria-controls="places-panel" aria-expanded="false" disabled>Liste</button>
+    <button id="new-poi" class="primary" disabled>Neuer POI</button>
     <button id="filter-button" disabled>Filter</button>
   </header>
   <main>
     <div id="notice" role="status" hidden></div>
+    <aside id="places-panel" aria-label="Ortsliste" hidden>
+      <div class="panel-heading"><h2 id="places-title">Meine Orte</h2><button id="places-close" aria-label="Liste schließen">Schließen</button></div>
+      <div id="places-content"></div>
+    </aside>
     <div id="map" aria-label="Interaktive Stadtkarte von Stuttgart"></div>
     <p id="map-error" role="status" hidden>Die Karte konnte nicht geladen werden. Bitte prüfe deine Internetverbindung und lade die Seite neu.</p>
     <noscript>Bitte aktiviere JavaScript, um die Karte zu nutzen.</noscript>
@@ -96,14 +127,94 @@
       let selecting = false, current = null, generation = 0, saving = false;
       let categories = [], allPois = [];
       const active = new Set();
+      const markerById = new Map();
+      const panel = document.getElementById('places-panel');
+      const listButton = document.getElementById('list-button');
+      const content = document.getElementById('places-content');
+      const query = document.getElementById('place-query');
+      let panelMode = 'list', searchTerm = '', addressResults = [], addressStatus = '', searchGeneration = 0, searchMarker = null;
+      function togglePanel(open) {
+        panel.hidden = !open;
+        listButton.setAttribute('aria-expanded', String(open));
+        map.invalidateSize();
+      }
+      function focusPoi(poi) {
+        setSelecting(false);
+        if (searchMarker) { map.removeLayer(searchMarker); searchMarker = null; }
+        if (!active.has(poi.categoryId)) { active.add(poi.categoryId); renderMarkers(); }
+        togglePanel(false);
+        map.setView([poi.lat, poi.lng], Math.max(map.getZoom(), 16));
+        markerById.get(poi.id)?.openPopup();
+      }
+      function focusAddress(place) {
+        setSelecting(false);
+        togglePanel(false);
+        if (searchMarker) map.removeLayer(searchMarker);
+        const label = document.createElement('div'); label.textContent = place.address;
+        searchMarker = L.marker([place.lat, place.lng]).addTo(map).bindPopup(label);
+        map.setView([place.lat, place.lng], 17);
+        searchMarker.openPopup();
+      }
+      function entry(title, details, action) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'place-entry';
+        const strong = document.createElement('strong'); strong.textContent = title; b.append(strong);
+        for (const detail of details) { const small = document.createElement('small'); small.textContent = detail; b.append(small); }
+        b.onclick = action; content.append(b);
+      }
+      function paragraph(text, tag = 'p') {
+        const el = document.createElement(tag); el.textContent = text; content.append(el);
+      }
+      function renderPlaces() {
+        content.replaceChildren();
+        document.getElementById('places-title').textContent = panelMode === 'list' ? 'Meine Orte' : 'Suchergebnisse';
+        const terms = searchTerm.toLocaleLowerCase('de').split(/\s+/).filter(Boolean);
+        const pois = allPois.filter(p => panelMode === 'list' || terms.every(t => [p.title,p.description,p.address,categoryFor(p).name].join(' ').toLocaleLowerCase('de').includes(t))).sort((a,b) => a.title.localeCompare(b.title,'de'));
+        if (panelMode === 'search') paragraph('Meine Orte (' + pois.length + ')', 'h3');
+        if (!pois.length) paragraph(panelMode === 'list' ? 'Noch keine Orte gespeichert.' : 'Keine passenden eigenen Orte.');
+        for (const p of pois) {
+          const cat = categoryFor(p);
+          entry(cat.icon + ' ' + p.title, [cat.name, p.address, ...(!active.has(cat.id) ? ['Kategorie derzeit ausgeblendet'] : [])], () => focusPoi(p));
+        }
+        if (panelMode === 'search') {
+          paragraph('Adressen', 'h3');
+          if (addressStatus) paragraph(addressStatus);
+          else if (!addressResults.length) paragraph('Keine passenden Adressen gefunden.');
+          for (const p of addressResults) entry(p.title, [p.address], () => focusAddress(p));
+          const credit = document.createElement('a'); credit.href = 'https://www.openstreetmap.org/copyright'; credit.textContent = '© OpenStreetMap contributors'; content.append(credit);
+        }
+      }
+      listButton.onclick = () => {
+        if (!panel.hidden && panelMode === 'list') { togglePanel(false); return; }
+        searchGeneration++; panelMode = 'list'; renderPlaces(); togglePanel(true);
+      };
+      document.getElementById('places-close').onclick = () => togglePanel(false);
+      document.getElementById('search-form').onsubmit = async event => {
+        event.preventDefault();
+        const term = query.value.trim();
+        if (term.length < 2) return;
+        const token = ++searchGeneration;
+        setSelecting(false); panelMode = 'search'; searchTerm = term; addressResults = []; addressStatus = 'Adressen werden gesucht …';
+        renderPlaces(); togglePanel(true);
+        try {
+          const results = await api('/api/search?q=' + encodeURIComponent(term));
+          if (token !== searchGeneration) return;
+          addressResults = results; addressStatus = '';
+        } catch (error) {
+          if (token !== searchGeneration) return;
+          addressStatus = error.message;
+        }
+        renderPlaces();
+      };
       const filterButton = document.getElementById('filter-button');
       const filterDialog = document.getElementById('filter-dialog');
       const filterList = document.getElementById('filter-list');
       function categoryFor(poi) { return categories.find(c => c.id === poi.categoryId) || categories.find(c => c.id === 'other'); }
       function renderMarkers() {
         markers.clearLayers();
+        markerById.clear();
         allPois.filter(p => active.has(categoryFor(p).id)).forEach(addMarker);
         filterButton.textContent = active.size === categories.length ? 'Filter' : 'Filter (' + active.size + ')';
+        renderPlaces();
       }
       function renderFilters() {
         filterList.replaceChildren();
@@ -189,7 +300,8 @@
         const pin = document.createElement('div'); pin.className = 'pin-body'; pin.style.backgroundColor = cat.color;
         const symbol = document.createElement('span'); symbol.textContent = cat.icon; pin.append(symbol);
         const icon = L.divIcon({ className: 'category-pin', html: pin, iconSize: [34, 34], iconAnchor: [17, 38], popupAnchor: [0, -34] });
-        L.marker([poi.lat, poi.lng], { icon, title: poi.title, alt: poi.title }).addTo(markers).bindPopup(popup);
+        const marker = L.marker([poi.lat, poi.lng], { icon, title: poi.title, alt: poi.title }).addTo(markers).bindPopup(popup);
+        markerById.set(poi.id, marker);
       }
       async function load() {
         allPois = await api('/api/pois');
@@ -217,7 +329,7 @@
           form.elements.categoryId.append(option);
         }
         await load();
-        button.disabled = false; filterButton.disabled = false;
+        button.disabled = false; filterButton.disabled = false; listButton.disabled = false; query.disabled = false; document.getElementById("search-submit").disabled = false;
       }
       initialize().catch(error => message(error.message));
     }
